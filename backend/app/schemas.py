@@ -13,6 +13,10 @@ class PageResult(BaseModel, Generic[T]):
     total: int
     page: int = 1
     size: int = 20
+    # 可恢复查询轮次（信息源分页恢复）携带的追踪字段；普通列表查询为空。
+    query_id: str | None = None
+    page_status: str | None = None
+    fetched_count: int | None = None
 
 
 class ActionResult(BaseModel):

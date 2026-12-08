@@ -29,6 +29,7 @@ def list_entries(
     status: str | None = Query(default=None),
     page: int = Query(default=1, ge=1),
     size: int = Query(default=20, ge=1, le=200),
+    query_id: str | None = Query(default=None),
 ) -> PageResult[dict]:
     service = require_service(module)
     filters = {
@@ -36,6 +37,24 @@ def list_entries(
         for key, value in request.query_params.items()
         if key in service.LIST_FIELDS and value.strip()
     }
+    # 信息源的可恢复轮次：带 query_id 的翻页走同一查询号的冻结分片与瀑布流记录，
+    # 失败页返回 503 结构化错误，重试仍命中同一轮，不会重读第一页。
+    if module == "source" and query_id:
+        from app.services.source_recovery import PageReadError, source_recovery
+
+        try:
+            page_data = source_recovery.read_page(query_id, page)
+        except PageReadError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.to_detail()) from exc
+        return PageResult(
+            items=page_data["items"],
+            total=page_data["total"],
+            page=page_data["page"],
+            size=page_data["size"],
+            query_id=query_id,
+            page_status=page_data["page_status"],
+            fetched_count=page_data["round"]["fetched_count"],
+        )
     items, total = service.list_entries(
         filters=filters, keyword=keyword, status=status, page=page, size=size)
     return PageResult(items=items, total=total, page=page, size=size)

@@ -71,6 +71,34 @@ npm run dev
 | 信源核验 | `verify` | 核验记录 | 信息源编号、核验日期、核验方式 |
 | 监控面板 | `dashboard` | 统计指标 | 统计日期、指标名称、指标值 |
 
+## 信息源分页恢复与交接班
+
+`/source` 使用专用工作台（`frontend/src/views/SourceWorkbenchView.vue`），后端领域逻辑在
+`backend/app/services/source_recovery.py`、路由在 `backend/app/routers/source_recovery.py`。
+
+- **查询号与可恢复瀑布流**：`POST /api/source/recovery/queries`（body 可带 `conditions`、`size=200`、
+  `fetch_first`）建立查询轮次并返回 `query_id`；`GET /api/source/recovery/queries/{qid}/pages/{page}`
+  按该轮冻结的原排序分片取页。某页失败（如注入的 503）只记录该页失败，已成功页的行始终保留；
+  用同一 `query_id` 重试失败页即可从断点继续，浏览器不会重新请求第 1 页。
+- **故障演练**：`POST /api/source/recovery/faults` 登记按页触发的一次性故障
+  （`{"page":2,"times":1,"status":503,"query_id":...}`），`DELETE /api/source/recovery/faults` 清除；
+  页面上的“演练：第2页返回503”按钮会完整复现“首页已读 → 第2页 503 → 重试成功 → 第3页”。
+- **跨页点选**：勾选集合保存在模块级状态（`frontend/src/composables/source-selection.ts`），
+  翻页、追加、切换路由都不丢失；可把已选编号登记为接班收据或同步进交接清单。
+- **交接工件分别上线**：`POST /api/source/handover/snapshots` 登记旧排序快照与首批可核验范围，
+  `POST /api/source/handover/receipts` 登记接班端实际签过的集合；
+  `POST /api/source/handover/continue`（或 `/handover/resume`）凭其中**任意一个**带可核验范围的
+  工件、沿原 `query_id` 续出至少一段新的有效编号，不新开全表、不等待双方。
+- **清单同步只认真实取得**：`POST /api/source/handover/checklist/sync` 只纳入该轮成功页、续读段或
+  工件可核验集中确实存在的编号；失败页同步结果为 0 且标记 `page_status=failed`，不会被误判成查无来源；
+  跨查询范围（如改查别的源名称）的编号返回 `409 SCOPE_MISMATCH`，不会混入新清单。
+- **覆盖核对与移动项归属**：`GET /api/source/handover/reconcile?query_id=...`（别名 `/coverage`）
+  汇总全部编号覆盖、接班签过集合、两处读数对齐情况，以及排序更正后的跨页移动项
+  （未签项移入首页、已签项移向末页）由哪条记录补上（`filled_by` + 证据链）。
+- 任意已登记编号仍可通过 `GET /api/source/{id}` 打开原件，不受当前筛选影响。
+- 401 条来源的联调数据可用 `POST /api/source/recovery/scenario/sources`
+  （`{"count":401,"reset":true}`）生成；验收测试见 `backend/tests/test_source_recovery.py`。
+
 ## 约定
 
 - 全部模块共享`frontend/src/views/WorkbenchView.vue|tsx`和一套资源路由。
